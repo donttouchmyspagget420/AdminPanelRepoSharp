@@ -1,0 +1,52 @@
+﻿@{
+    ViewData["Title"] = "Home Page";
+}
+
+@model IEnumerable<User>
+
+<form method="POST">
+
+  <table class="table table-dark">
+    <div class="btn-toolbar mb-3 gap-2" role="toolbar">
+        <button type="submit" asp-controller="User" asp-action="Block" class="btn btn-outline-danger selection-action">
+            Block
+        </button>
+        <button type="submit" asp-controller="User" asp-action="Unblock" class="btn btn-outline-secondary selection-action" title="Unblock">
+            <i class="bi bi-unlock"></i>
+        </button>
+        <button type="submit" asp-controller="User" asp-action="Delete" class="btn btn-outline-danger selection-action" title="Delete">
+            <i class="bi bi-trash"></i>
+        </button>
+        <button type="submit" asp-controller="User" asp-action="DeleteUnverified" class="btn btn-outline-warning" title="Delete unverified">
+            <i class="bi bi-person-x"></i>
+        </button>
+    </div>
+
+    <thead>
+      <tr>
+        <th scope="col">
+          <input type="checkbox" id="selectAll" class="form-check-input" />
+          Id
+        <th>
+        <th scope="col">Name</th>
+        <th scope="col">Email</th>
+        <th scope="col">Password</th>
+        <th scope="col">Status</th>
+        <th scope="col">LastLogin</th>
+      </tr>
+    </thead>
+    <tbody>
+      @foreach(var user in Model){
+        <tr>
+          <th scope="row"><input type="checkbox" name="Ids" value="@user.Id" class="row-checkbox" /><th>
+          <td>@user.Name</td>
+          <td>@user.Email</td>
+          <td>@user.Password</td>
+          <td>@user.Status</td>
+          <td>@user.LastLogin</td>
+        </tr>
+        }
+    </tbody>
+  </table>
+
+</form>

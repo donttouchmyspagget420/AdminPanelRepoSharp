@@ -9,6 +9,32 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(builder
 
 var app = builder.Build();
 
+if (args.Contains("--seed"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.MigrateAsync();
+
+    var count = 10;
+    var seedIndex = Array.IndexOf(args, "--seed");
+    if (seedIndex + 1 < args.Length && int.TryParse(args[seedIndex + 1], out var parsedCount))
+    {
+        count = parsedCount;
+    }
+
+    var inserted = await UserSeeder.SeedAsync(db, count);
+    Console.WriteLine($"Seeded {inserted} user(s).");
+    return;
+}
+
+if (app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.MigrateAsync();
+    await UserSeeder.SeedAsync(db);
+}
+
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
 {
