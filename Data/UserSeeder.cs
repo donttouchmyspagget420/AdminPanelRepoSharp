@@ -9,10 +9,6 @@ public static class UserSeeder
 {
     public const string DefaultPassword = "Password123!";
 
-    /// <summary>
-    /// Seeds fake users when the Users table is empty.
-    /// Returns the number of users inserted.
-    /// </summary>
     public static async Task<int> SeedAsync(
         AppDbContext db,
         int count = 10,

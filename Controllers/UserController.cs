@@ -18,7 +18,8 @@ public class UserController : Controller
 
     public async Task<IActionResult> Index()
     {
-        var data = await _context.Users.ToListAsync();
+        var data = await _context.Users.OrderByDescending(u => u.LastLogin)
+        .ThenByDescending(u => u.LastLogin).ToListAsync();
         return View(data);
     }
 

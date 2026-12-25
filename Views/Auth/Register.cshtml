@@ -1,3 +1,76 @@
 @{
     ViewData["Title"] = "Register";
 }
+
+    <div class="d-flex align-items-center justify-content-center">
+        <div class="card mt-5 bg-dark border">
+            <div class="card-body p-5 text-white">
+                <!-- Header -->
+                <h5 class="fw-bold">Sign In</h5>
+                <hr class="w-100">
+                <!-- Form -->
+                <form method='post'>
+                    <!-- Name Row -->
+                    <div class="row g-2 mb-3">
+                        <div class="col-6">
+                            <label for="firstName"
+                                   class="form-label form-label-sm text-uppercase fw-semibold">Name</label>
+                            <input type="text"
+                                   class="form-control bg-dark border text-white"
+                                   id="firstName"
+                                   placeholder="John"
+                                   name="name"
+                                   required>
+                        </div>
+                        <div class="col-6">
+                            <label for="lastName"
+                                   class="form-label form-label-sm text-uppercase fw-semibold">Surname</label>
+                            <input type="text"
+                                   class="form-control bg-dark border text-white"
+                                   id="lastName"
+                                   placeholder="Smith"
+                                   name="surname"
+                                   required>
+                        </div>
+                    </div>
+                    <!-- Email -->
+                    <div class="mb-3">
+                        <label for="email"
+                               class="form-label form-label-sm text-uppercase fw-semibold">Email</label>
+                        <input type="email"
+                               class="form-control bg-dark border text-white"
+                               id="email"
+                               placeholder="email@example.com"
+                               name="email"
+                               required>
+                    </div>
+                    <!-- Password -->
+                    <div class="mb-3">
+                        <label for="password"
+                               class="form-label form-label-sm text-uppercase fw-semibold">Password</label>
+                        <input type="password"
+                               class="form-control bg-dark border text-white"
+                               id="password"
+                               value=""
+                               placeholder="********"
+                               name="password"
+                               required>
+                    </div>
+                    <!-- Confirm Password -->
+                    <div class="mb-3">
+                        <label for="confirmPassword"
+                               class="form-label form-label-sm text-uppercase fw-semibold">Confirm Password</label>
+                        <input type="password"
+                               class="form-control bg-dark border text-white"
+                               id="confirmPassword"
+                               value=""
+                               placeholder="********"
+                               name="confirm_password"
+                               required>
+                    </div>
+                    <!-- Submit Button -->
+                    <button type="submit" class="btn btn-outline-light w-100 mb-3 mt-3">Sign In</button>
+                </form>
+            </div>
+        </div>
+    </div>
