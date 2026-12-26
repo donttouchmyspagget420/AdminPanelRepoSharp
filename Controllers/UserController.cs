@@ -30,7 +30,8 @@ public class UserController : Controller
 
         if (Ids.Any())
         {
-            affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, "blocked"));
+            affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, UserStatus.Blocked));
+            await _context.SaveChangesAsync();
         }
 
         TempData["Success"] = $"Block: {affected} rows affected";
@@ -44,7 +45,8 @@ public class UserController : Controller
 
         if (Ids.Any())
         {
-            affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, "active"));
+            affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, UserStatus.Active));
+            await _context.SaveChangesAsync();
         }
 
         TempData["Success"] = $"Unblock: {affected} rows affected";
@@ -60,6 +62,7 @@ public class UserController : Controller
         if (Ids.Any())
         {
             affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteDeleteAsync();
+            await _context.SaveChangesAsync();
         }
 
         TempData["Success"] = $"Delete: {affected} rows affected";
@@ -70,7 +73,8 @@ public class UserController : Controller
     [HttpPost]
     public async Task<IActionResult> DeleteUnverified()
     {
-        int affected = await _context.Users.Where(u => u.Status == "unverified").ExecuteDeleteAsync();
+        int affected = await _context.Users.Where(u => u.Status == UserStatus.Unverified).ExecuteDeleteAsync();
+        await _context.SaveChangesAsync();
 
         TempData["Success"] = $"DeleteUnverified: {affected} rows affected";
 
