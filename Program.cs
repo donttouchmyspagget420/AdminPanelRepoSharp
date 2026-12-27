@@ -21,11 +21,8 @@ builder.Services.AddControllersWithViews(options =>
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// IMPORTANT: register the concrete hasher expected by AuthController and seeder.
 builder.Services.AddSingleton<PasswordHasher<User>>();
 
-// Note: bind EmailSettings, and also accept legacy Email:* keys (for example
-// secrets already stored as Email:Username / Email:Password).
 builder.Services.AddOptions<EmailService>()
     .Bind(builder.Configuration.GetSection("EmailSettings"))
     .Configure(options =>
@@ -78,8 +75,6 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.SlidingExpiration = true;
     });
 
-// IMPORTANT: every endpoint requires authentication unless explicitly marked
-// [AllowAnonymous] (login, registration, verification, error page).
 builder.Services.AddAuthorization(options =>
 {
     options.FallbackPolicy = new AuthorizationPolicyBuilder()
@@ -89,8 +84,6 @@ builder.Services.AddAuthorization(options =>
 
 var app = builder.Build();
 
-// IMPORTANT: --migrate applies database migrations only; --seed additionally
-// creates demo users when the database is empty.
 if (args.Contains("--migrate") || args.Contains("--seed"))
 {
     using var scope = app.Services.CreateScope();
@@ -114,19 +107,13 @@ if (args.Contains("--migrate") || args.Contains("--seed"))
     return;
 }
 
-if (app.Environment.IsDevelopment())
-{
-    using var scope = app.Services.CreateScope();
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.MigrateAsync();
-    var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<User>>();
-    await UserSeeder.SeedAsync(db, passwordHasher: hasher);
-}
-else
-{
-    app.UseExceptionHandler("/Auth/Error");
-    app.UseHsts();
-}
+using var scope = app.Services.CreateScope();
+var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+await db.Database.MigrateAsync();
+var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<User>>();
+await UserSeeder.SeedAsync(db, passwordHasher: hasher);
+app.UseExceptionHandler("/Auth/Error");
+app.UseHsts();
 
 app.UseStatusCodePagesWithReExecute("/Auth/Error", "?code={0}");
 
@@ -136,7 +123,6 @@ app.UseAuthentication();
 app.UseMiddleware<UserMiddleware>();
 app.UseAuthorization();
 
-// IMPORTANT: static assets are anonymous so CSS/JS load on the login page.
 app.MapStaticAssets().AllowAnonymous();
 
 app.MapControllerRoute(
