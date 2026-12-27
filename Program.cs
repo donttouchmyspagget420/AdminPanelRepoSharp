@@ -67,7 +67,6 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.Name = "AdminPanelRepoSharp.Auth";
         options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Lax;
-        // Nota bene: enforce Secure cookies outside local HTTP development.
         options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
             ? CookieSecurePolicy.SameAsRequest
             : CookieSecurePolicy.Always;
@@ -107,13 +106,19 @@ if (args.Contains("--migrate") || args.Contains("--seed"))
     return;
 }
 
-using var scope = app.Services.CreateScope();
-var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-await db.Database.MigrateAsync();
-var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<User>>();
-await UserSeeder.SeedAsync(db, passwordHasher: hasher);
-app.UseExceptionHandler("/Auth/Error");
-app.UseHsts();
+if (app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.MigrateAsync();
+    var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<User>>();
+    await UserSeeder.SeedAsync(db, passwordHasher: hasher);
+}
+else
+{
+    app.UseExceptionHandler("/Auth/Error");
+    app.UseHsts();
+}
 
 app.UseStatusCodePagesWithReExecute("/Auth/Error", "?code={0}");
 
