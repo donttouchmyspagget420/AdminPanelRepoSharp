@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Identity;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication;
+using AdminPanelRepoSharp.Services;
+using System.Security.Cryptography;
 
 namespace AdminPanelRepoSharp.Controllers;
 
@@ -15,6 +17,15 @@ public class AuthController : Controller
     public readonly AppDbContext _context;
 
     private readonly PasswordHasher<User> _passwordHasher;
+    private readonly EmailService _emailService;
+
+    public AuthController(AppDbContext context, PasswordHasher<User> passwordHasher, EmailService emailService)
+    {
+        _context = context;
+        _passwordHasher = passwordHasher;
+        _emailService = emailService;
+    }
+
 
     private async Task<bool> VerifyHash(User user, string hash, string plain_password)
     {
@@ -41,11 +52,21 @@ public class AuthController : Controller
         }
     }
 
-    public AuthController(AppDbContext context, PasswordHasher<User> passwordHasher)
+    private async Task<IActionResult> UserSignIn(User user)
     {
-        _context = context;
-        _passwordHasher = passwordHasher;
+        var claims = new List<Claim>
+        {
+          new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+          new Claim(ClaimTypes.Name, user.Name),
+          new Claim(ClaimTypes.Email, user.Email),
+        };
+
+        var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+
+        return RedirectToAction(nameof(UserController.Index));
     }
+
 
     [HttpGet]
     public IActionResult Login()
@@ -55,6 +76,12 @@ public class AuthController : Controller
 
     [HttpGet]
     public IActionResult Register()
+    {
+        return View();
+    }
+
+    [HttpGet]
+    public IActionResult VerifyEmail()
     {
         return View();
     }
@@ -76,17 +103,38 @@ public class AuthController : Controller
             return RedirectToAction(nameof(Register));
         }
 
-        var claims = new List<Claim>
+        if (user.Status == UserStatus.Unverified)
         {
-          new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-          new Claim(ClaimTypes.Name, user.Name),
-          new Claim(ClaimTypes.Email, user.Email),
-        };
+            TempData["ErrorMessage"] = "verify your email first";
+            return RedirectToAction(nameof(Login));
+        }
 
-        var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        return await UserSignIn(user);
 
-        return RedirectToAction(nameof(UserController.Index));
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> VerifyEmail(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            TempData["ErrorMessage"] = "verification token expired";
+            return RedirectToAction(nameof(Register));
+        }
+
+        var verification = _context.EmailV.FirstOrDefault(e => e.Token == token);
+
+        if (verification == null)
+        {
+            TempData["ErrorMessage"] = "verification token expired";
+            return RedirectToAction(nameof(Register));
+        }
+
+        await _context.Users.Where(u => u.Email == verification.Email).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, UserStatus.Active));
+
+        TempData["SuccessMessage"] = "user verified succesfully";
+
+        return RedirectToAction(nameof(Login));
     }
 
     [HttpPost]
@@ -125,8 +173,30 @@ public class AuthController : Controller
         _passwordHasher.HashPassword(user, password);
 
         _context.Users.Add(user);
+
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+        var link = Url.Action(
+            action: nameof(VerifyEmail),
+            controller: "Auth",
+            values: new { token },
+            protocol: Request.Scheme
+            );
+
+        var verification = new EmailVerification
+        {
+            Token = token,
+            ExpiresAt = DateTime.Now.AddHours(24),
+            Email = user.Email
+        };
+
+        await _context.EmailV.AddAsync(verification);
         await _context.SaveChangesAsync();
-        return RedirectToAction(nameof(UserController.Index));
+
+        await _emailService.SendEmailAsync(user.Email, "Verify your account", $"<a href='{link}'>click to verify</a>");
+
+        TempData["SuccessMessage"] = "Account created, the link for veryficitation was send to your email, you'll need to verify before logging in";
+        return RedirectToAction(nameof(Login));
     }
 
     [HttpPost]

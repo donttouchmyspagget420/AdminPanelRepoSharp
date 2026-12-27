@@ -3,6 +3,8 @@ using AdminPanelRepoSharp.Data;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using AdminPanelRepoSharp.Middleware;
 using Microsoft.AspNetCore.Mvc;
+using AdminPanelRepoSharp.Services;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -15,6 +17,12 @@ builder.Services.AddControllersWithViews(options =>
 builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
+
+builder.Services.Configure<EmailService>(
+    builder.Configuration.GetSection("EmailService"));
+
+builder.Services.AddScoped(sp =>
+    sp.GetRequiredService<IOptionsSnapshot<EmailService>>().Value);
 
 var app = builder.Build();
 
