@@ -11,14 +11,38 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace AdminPanelRepoSharp.Migrations;
 
 [DbContext(typeof(AppDbContext))]
-[Migration("20261223200155_InitialCreate")]
-partial class _20261223200155_InitialCreate
+[Migration("20261227175052_InitialCreate")]
+partial class _20261227175052_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
+
+        modelBuilder.Entity("AdminPanelRepoSharp.Models.EmailVerification", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("ExpiresAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Token")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId")
+                    .IsUnique();
+
+                b.ToTable("EmailV");
+            });
 
         modelBuilder.Entity("AdminPanelRepoSharp.Models.User", b =>
             {
@@ -41,9 +65,8 @@ partial class _20261223200155_InitialCreate
                     .IsRequired()
                     .HasColumnType("TEXT");
 
-                b.Property<string>("Status")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
+                b.Property<int>("Status")
+                    .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
 

@@ -13,7 +13,26 @@ public class AppDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<User>()
+            .Property(u => u.Email)
+            .HasMaxLength(320)
+            .UseCollation("NOCASE");
+
+        modelBuilder.Entity<User>()
             .HasIndex(u => u.Email)
+            .IsUnique();
+
+        modelBuilder.Entity<EmailVerification>()
+            .HasOne(e => e.User)
+            .WithOne(u => u.EmailVerification)
+            .HasForeignKey<EmailVerification>(e => e.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<EmailVerification>()
+            .HasIndex(e => e.UserId)
+            .IsUnique();
+
+        modelBuilder.Entity<EmailVerification>()
+            .HasIndex(e => e.Token)
             .IsUnique();
     }
 }

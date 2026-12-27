@@ -1,89 +1,165 @@
-using System.Diagnostics;
-using Microsoft.AspNetCore.Mvc;
-using AdminPanelRepoSharp.Models;
 using AdminPanelRepoSharp.Data;
+using AdminPanelRepoSharp.Models;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace AdminPanelRepoSharp.Controllers;
 
+[Authorize]
 public class UserController : Controller
 {
-    public readonly AppDbContext _context;
+    private readonly AppDbContext _context;
+    private readonly ILogger<UserController> _logger;
 
-    public UserController(AppDbContext context)
+    public UserController(AppDbContext context, ILogger<UserController> logger)
     {
         _context = context;
+        _logger = logger;
     }
 
-
-    public async Task<IActionResult> Index()
+    public async Task<IActionResult> Index(CancellationToken cancellationToken)
     {
-        var data = await _context.Users.OrderByDescending(u => u.LastLogin)
-        .ThenByDescending(u => u.LastLogin).ToListAsync();
+        var data = await _context.Users
+            .AsNoTracking()
+            .OrderByDescending(u => u.LastLogin)
+            .ThenByDescending(u => u.Id)
+            .ToListAsync(cancellationToken);
+
         return View(data);
     }
 
     [HttpPost]
-    public async Task<IActionResult> Block(List<int> Ids)
+    [Authorize]
+    public async Task<IActionResult> Block(List<int>? Ids, CancellationToken cancellationToken)
     {
-        int affected = 0;
-
-        if (Ids.Any())
+        var ids = NormalizeIds(Ids);
+        if (ids.Count == 0)
         {
-            affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, UserStatus.Blocked));
-            await _context.SaveChangesAsync();
+            return MissingSelection();
         }
 
-        TempData["Success"] = $"Block: {affected} rows affected";
+        var affected = await _context.Users
+            .Where(u => ids.Contains(u.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.Status, UserStatus.Blocked), cancellationToken);
+
+        SetOperationMessage("Block", affected, "user(s) blocked");
         return RedirectToAction(nameof(Index));
     }
 
     [HttpPost]
-    public async Task<IActionResult> Unblock(List<int> Ids)
+    [Authorize]
+    public async Task<IActionResult> Unblock(List<int>? Ids, CancellationToken cancellationToken)
     {
-        int affected = 0;
-
-        if (Ids.Any())
+        var ids = NormalizeIds(Ids);
+        if (ids.Count == 0)
         {
-            affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, UserStatus.Active));
-            await _context.SaveChangesAsync();
+            return MissingSelection();
         }
 
-        TempData["Success"] = $"Unblock: {affected} rows affected";
+        var users = await _context.Users
+            .Where(u => ids.Contains(u.Id))
+            .ToListAsync(cancellationToken);
 
+        if (users.Count == 0)
+        {
+            SetOperationMessage("Unblock", 0, "user(s) unblocked");
+            return RedirectToAction(nameof(Index));
+        }
+
+        var pendingIds = await _context.EmailV
+            .Where(v => ids.Contains(v.UserId))
+            .Select(v => v.UserId)
+            .ToListAsync(cancellationToken);
+
+        foreach (var user in users)
+        {
+            user.Status = pendingIds.Contains(user.Id)
+                ? UserStatus.Unverified
+                : UserStatus.Active;
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+        SetOperationMessage("Unblock", users.Count, "user(s) unblocked");
         return RedirectToAction(nameof(Index));
     }
 
     [HttpPost]
-    public async Task<IActionResult> Delete(List<int> Ids)
+    [Authorize]
+    public async Task<IActionResult> Delete(List<int>? Ids, CancellationToken cancellationToken)
     {
-        int affected = 0;
-
-        if (Ids.Any())
+        var ids = NormalizeIds(Ids);
+        if (ids.Count == 0)
         {
-            affected = await _context.Users.Where(u => Ids.Contains(u.Id)).ExecuteDeleteAsync();
-            await _context.SaveChangesAsync();
+            return MissingSelection();
         }
 
-        TempData["Success"] = $"Delete: {affected} rows affected";
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        await _context.EmailV
+            .Where(v => ids.Contains(v.UserId))
+            .ExecuteDeleteAsync(cancellationToken);
 
+        var affected = await _context.Users
+            .Where(u => ids.Contains(u.Id))
+            .ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        SetOperationMessage("Delete", affected, "user(s) deleted");
         return RedirectToAction(nameof(Index));
     }
 
     [HttpPost]
-    public async Task<IActionResult> DeleteUnverified()
+    [Authorize]
+    public async Task<IActionResult> DeleteUnverified(CancellationToken cancellationToken)
     {
-        int affected = await _context.Users.Where(u => u.Status == UserStatus.Unverified).ExecuteDeleteAsync();
-        await _context.SaveChangesAsync();
+        var unverifiedIds = await _context.Users
+            .Where(u => u.Status == UserStatus.Unverified)
+            .Select(u => u.Id)
+            .ToListAsync(cancellationToken);
 
-        TempData["Success"] = $"DeleteUnverified: {affected} rows affected";
+        if (unverifiedIds.Count == 0)
+        {
+            TempData["ErrorMessage"] = "No unverified users found.";
+            return RedirectToAction(nameof(Index));
+        }
 
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        await _context.EmailV
+            .Where(v => unverifiedIds.Contains(v.UserId))
+            .ExecuteDeleteAsync(cancellationToken);
+
+        var affected = await _context.Users
+            .Where(u => unverifiedIds.Contains(u.Id) && u.Status == UserStatus.Unverified)
+            .ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        SetOperationMessage("Delete unverified", affected, "unverified user(s) deleted");
         return RedirectToAction(nameof(Index));
     }
 
-    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
-    public IActionResult Error()
+    private static List<int> NormalizeIds(List<int>? ids)
     {
-        return View(new ErrorViewModel { RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier });
+        return ids is null
+            ? new List<int>()
+            : ids.Where(id => id > 0).Distinct().ToList();
+    }
+
+    private IActionResult MissingSelection()
+    {
+        TempData["ErrorMessage"] = "Please select at least one user.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    private void SetOperationMessage(string operation, int affected, string description)
+    {
+        if (affected > 0)
+        {
+            TempData["SuccessMessage"] = $"{operation}: {affected} {description}.";
+            _logger.LogInformation("Administrative action {Operation} affected {Count} row(s).", operation, affected);
+        }
+        else
+        {
+            TempData["ErrorMessage"] = $"{operation}: no matching users were affected.";
+        }
     }
 }

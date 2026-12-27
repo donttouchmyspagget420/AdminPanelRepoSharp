@@ -5,12 +5,9 @@
     <div class="d-flex align-items-center justify-content-center">
         <div class="card mt-5 bg-dark border">
             <div class="card-body p-5 text-white">
-                <!-- Header -->
                 <h5 class="fw-bold">Sign In</h5>
                 <hr class="w-100">
-                <!-- Form -->
-                <form method='post' asp-controller="Auth" asp-action="Login">
-                    <!-- Name Row -->
+                <form method='post' asp-controller="Auth" asp-action="Register">
                     <div class="row g-2 mb-3">
                         <div class="col-6">
                             <label for="firstName"
@@ -33,7 +30,6 @@
                                    required>
                         </div>
                     </div>
-                    <!-- Email -->
                     <div class="mb-3">
                         <label for="email"
                                class="form-label form-label-sm text-uppercase fw-semibold">Email</label>
@@ -44,7 +40,6 @@
                                name="email"
                                required>
                     </div>
-                    <!-- Password -->
                     <div class="mb-3">
                         <label for="password"
                                class="form-label form-label-sm text-uppercase fw-semibold">Password</label>
@@ -56,7 +51,6 @@
                                name="password"
                                required>
                     </div>
-                    <!-- Confirm Password -->
                     <div class="mb-3">
                         <label for="confirmPassword"
                                class="form-label form-label-sm text-uppercase fw-semibold">Confirm Password</label>
@@ -68,7 +62,6 @@
                                name="confirm_password"
                                required>
                     </div>
-                    <!-- Submit Button -->
                     <button type="submit" class="btn btn-outline-light w-100 mb-3 mt-3">Sign In</button>
                 </form>
             </div>

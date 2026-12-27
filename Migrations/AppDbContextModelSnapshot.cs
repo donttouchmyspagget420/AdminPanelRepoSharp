@@ -15,12 +15,39 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223200155_InitialCreate";
+    public override string LastMigrationId => "20261227180250_AddRelationshipsAndEmailUniqueness";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
+
+        modelBuilder.Entity("AdminPanelRepoSharp.Models.EmailVerification", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("ExpiresAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Token")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Token")
+                    .IsUnique();
+
+                b.HasIndex("UserId")
+                    .IsUnique();
+
+                b.ToTable("EmailV");
+            });
 
         modelBuilder.Entity("AdminPanelRepoSharp.Models.User", b =>
             {
@@ -30,22 +57,24 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("Email")
                     .IsRequired()
-                    .HasColumnType("TEXT");
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT")
+                    .UseCollation("NOCASE");
 
                 b.Property<DateTime>("LastLogin")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Name")
                     .IsRequired()
+                    .HasMaxLength(200)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Password")
                     .IsRequired()
                     .HasColumnType("TEXT");
 
-                b.Property<string>("Status")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
+                b.Property<int>("Status")
+                    .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
 
@@ -53,6 +82,22 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Users");
+            });
+
+        modelBuilder.Entity("AdminPanelRepoSharp.Models.EmailVerification", b =>
+            {
+                b.HasOne("AdminPanelRepoSharp.Models.User", "User")
+                    .WithOne("EmailVerification")
+                    .HasForeignKey("AdminPanelRepoSharp.Models.EmailVerification", "UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("User");
+            });
+
+        modelBuilder.Entity("AdminPanelRepoSharp.Models.User", b =>
+            {
+                b.Navigation("EmailVerification");
             });
 #pragma warning restore 612, 618
     }

@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using System.Diagnostics;
+using System.ComponentModel.DataAnnotations;
+using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Mvc;
 using AdminPanelRepoSharp.Models;
 using AdminPanelRepoSharp.Data;
@@ -7,6 +9,7 @@ using Microsoft.AspNetCore.Identity;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using AdminPanelRepoSharp.Services;
 using System.Security.Cryptography;
 
@@ -17,19 +20,36 @@ public class AuthController : Controller
     public readonly AppDbContext _context;
 
     private readonly PasswordHasher<User> _passwordHasher;
-    private readonly EmailService _emailService;
+    private readonly EmailQueue _emailQueue;
+    private readonly ILogger<AuthController> _logger;
 
-    public AuthController(AppDbContext context, PasswordHasher<User> passwordHasher, EmailService emailService)
+    public AuthController(
+        AppDbContext context,
+        PasswordHasher<User> passwordHasher,
+        EmailQueue emailQueue,
+        ILogger<AuthController> logger)
     {
         _context = context;
         _passwordHasher = passwordHasher;
-        _emailService = emailService;
+        _emailQueue = emailQueue;
+        _logger = logger;
     }
 
 
-    private async Task<bool> VerifyHash(User user, string hash, string plain_password)
+
+    private async Task<bool> VerifyHash(User user, string hash, string plain_password, CancellationToken cancellationToken)
     {
-        var res = _passwordHasher.VerifyHashedPassword(user, hash, plain_password);
+        PasswordVerificationResult res;
+        try
+        {
+            res = _passwordHasher.VerifyHashedPassword(user, hash, plain_password);
+        }
+        catch (FormatException ex)
+        {
+            // Nota bene: legacy corrupt or plaintext records must never crash login.
+            _logger.LogWarning(ex, "Invalid stored password format for user {UserId}.", user.Id);
+            return false;
+        }
 
         switch (res)
         {
@@ -37,11 +57,10 @@ public class AuthController : Controller
                 return false;
 
             case PasswordVerificationResult.SuccessRehashNeeded:
-                // Password is valid, but uses older parameters/format.
+                // Note: password is valid, but uses older parameters/format.
                 // Rehash and persist the updated hash.
                 user.Password = _passwordHasher.HashPassword(user, plain_password);
-                await _context.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(s => s.Password, user.Password));
-                await _context.SaveChangesAsync();
+                await _context.SaveChangesAsync(cancellationToken);
                 return true;
 
             case PasswordVerificationResult.Success:
@@ -56,157 +75,234 @@ public class AuthController : Controller
     {
         var claims = new List<Claim>
         {
-          new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-          new Claim(ClaimTypes.Name, user.Name),
-          new Claim(ClaimTypes.Email, user.Email),
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Name, user.Name),
+            new Claim(ClaimTypes.Email, user.Email),
         };
 
         var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
         await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
 
-        return RedirectToAction(nameof(UserController.Index));
+        // IMPORTANT: UserController.Index is the actual user table page.
+        return RedirectToAction("Index", "User");
     }
 
-
     [HttpGet]
+    [AllowAnonymous]
     public IActionResult Login()
     {
         return View();
     }
 
     [HttpGet]
+    [AllowAnonymous]
     public IActionResult Register()
     {
         return View();
     }
 
-    [HttpGet]
-    public IActionResult VerifyEmail()
-    {
-        return View();
-    }
-
     [HttpPost]
-    public async Task<IActionResult> Login(string email, string password)
+    [AllowAnonymous]
+    public async Task<IActionResult> Login(string email, string password, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
         {
-            TempData["ErrorMessage"] = "all fields are required";
-            return RedirectToAction(nameof(Register));
-        }
-
-        var user = _context.Users.FirstOrDefault(u => u.Email == email);
-
-        if (user == null || await VerifyHash(user, user.Password, password))
-        {
-            TempData["ErrorMessage"] = "incorrect password or login";
-            return RedirectToAction(nameof(Register));
-        }
-
-        if (user.Status == UserStatus.Unverified)
-        {
-            TempData["ErrorMessage"] = "verify your email first";
+            TempData["ErrorMessage"] = "Email and password are required.";
             return RedirectToAction(nameof(Login));
         }
 
-        return await UserSignIn(user);
+        var mail = email.Trim().ToLowerInvariant();
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == mail, cancellationToken);
 
+        if (user == null)
+        {
+            TempData["ErrorMessage"] = "Incorrect email or password.";
+            return RedirectToAction(nameof(Login));
+        }
+
+        if (!await VerifyHash(user, user.Password, password, cancellationToken))
+        {
+            TempData["ErrorMessage"] = "Incorrect email or password.";
+            return RedirectToAction(nameof(Login));
+        }
+
+        if (user.Status == UserStatus.Blocked)
+        {
+            TempData["ErrorMessage"] = "Your account is blocked and cannot log in.";
+            return RedirectToAction(nameof(Login));
+        }
+
+        user.LastLogin = DateTime.UtcNow;
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return await UserSignIn(user);
     }
 
-    [HttpPost]
-    public async Task<IActionResult> VerifyEmail(string token)
+    [HttpGet]
+    [AllowAnonymous]
+    public async Task<IActionResult> VerifyEmail(string? token, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(token))
         {
-            TempData["ErrorMessage"] = "verification token expired";
-            return RedirectToAction(nameof(Register));
+            TempData["ErrorMessage"] = "Verification link is invalid or expired.";
+            return RedirectToAction(nameof(Login));
         }
 
-        var verification = _context.EmailV.FirstOrDefault(e => e.Token == token);
+        var verification = await _context.EmailV
+            .Include(v => v.User)
+            .FirstOrDefaultAsync(v => v.Token == token.Trim(), cancellationToken);
 
         if (verification == null)
         {
-            TempData["ErrorMessage"] = "verification token expired";
-            return RedirectToAction(nameof(Register));
+            TempData["ErrorMessage"] = "Verification link is invalid or expired.";
+            return RedirectToAction(nameof(Login));
         }
 
-        await _context.Users.Where(u => u.Email == verification.Email).ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, UserStatus.Active));
+        if (verification.ExpiresAt <= DateTime.UtcNow)
+        {
+            _context.EmailV.Remove(verification);
+            await _context.SaveChangesAsync(cancellationToken);
+            TempData["ErrorMessage"] = "Verification link has expired.";
+            return RedirectToAction(nameof(Login));
+        }
 
-        TempData["SuccessMessage"] = "user verified succesfully";
+        var user = verification.User;
+        if (user == null)
+        {
+            _context.EmailV.Remove(verification);
+            await _context.SaveChangesAsync(cancellationToken);
+            TempData["ErrorMessage"] = "The account linked to this verification link no longer exists.";
+            return RedirectToAction(nameof(Login));
+        }
+
+        if (user.Status == UserStatus.Blocked)
+        {
+            TempData["WarningMessage"] = "Your email was verified, but your account is blocked and remains blocked.";
+        }
+        else if (user.Status == UserStatus.Unverified)
+        {
+            user.Status = UserStatus.Active;
+            TempData["SuccessMessage"] = "Email verified successfully. You can now log in.";
+        }
+        else
+        {
+            TempData["SuccessMessage"] = "Your email is already verified.";
+        }
+
+        _context.EmailV.Remove(verification);
+        await _context.SaveChangesAsync(cancellationToken);
 
         return RedirectToAction(nameof(Login));
     }
 
     [HttpPost]
-    public async Task<IActionResult> Register(string name, string surname, string email, string password, string confirm_password)
+    [AllowAnonymous]
+    public async Task<IActionResult> Register(
+        string name,
+        string surname,
+        string email,
+        string password,
+        string confirm_password,
+        CancellationToken cancellationToken)
     {
-        string fullname = name + " " + surname;
-        if (string.IsNullOrWhiteSpace(fullname) || string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(confirm_password))
+        if (string.IsNullOrWhiteSpace(name) ||
+            string.IsNullOrWhiteSpace(surname) ||
+            string.IsNullOrWhiteSpace(email) ||
+            string.IsNullOrEmpty(password) ||
+            string.IsNullOrEmpty(confirm_password))
         {
-            TempData["ErrorMessage"] = "all fields are required";
-            return RedirectToAction(nameof(Register));
-        }
-
-        var exists = await _context.Users.AnyAsync(u => u.Email == email);
-
-        if (exists)
-        {
-            TempData["ErrorMessage"] = "user already exist";
+            TempData["ErrorMessage"] = "All fields are required.";
             return RedirectToAction(nameof(Register));
         }
 
         if (password != confirm_password)
         {
-            TempData["ErrorMessage"] = "pasword fields have to match";
+            TempData["ErrorMessage"] = "Password fields have to match.";
+            return RedirectToAction(nameof(Register));
+        }
+
+        var mail = email.Trim().ToLowerInvariant();
+        if (!new EmailAddressAttribute().IsValid(mail))
+        {
+            TempData["ErrorMessage"] = "Please enter a valid email address.";
+            return RedirectToAction(nameof(Register));
+        }
+
+        if (await _context.Users.AnyAsync(u => u.Email == mail, cancellationToken))
+        {
+            TempData["ErrorMessage"] = "A user with this email already exists.";
             return RedirectToAction(nameof(Register));
         }
 
         var user = new User
         {
-            Name = fullname.Trim(),
-            Email = email.Trim(),
-            Password = password,
+            Name = $"{name.Trim()} {surname.Trim()}".Trim(),
+            Email = mail,
+            Password = string.Empty,
             Status = UserStatus.Unverified,
-            LastLogin = DateTime.Now
+            LastLogin = DateTime.UtcNow
         };
 
-        _passwordHasher.HashPassword(user, password);
+        user.Password = _passwordHasher.HashPassword(user, password);
+
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        var verification = new EmailVerification
+        {
+            Token = token,
+            ExpiresAt = DateTime.UtcNow.AddHours(24),
+            User = user
+        };
 
         _context.Users.Add(user);
+        _context.EmailV.Add(verification);
 
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Registration conflicted with an existing unique email {Email}.", mail);
+            TempData["ErrorMessage"] = "A user with this email already exists.";
+            return RedirectToAction(nameof(Register));
+        }
 
+        await QueueVerificationEmailAsync(user.Email, token, cancellationToken);
+
+        TempData["SuccessMessage"] = "Account created successfully. You can log in now; a verification link was sent to your email.";
+        return RedirectToAction(nameof(Login));
+    }
+
+    private async Task QueueVerificationEmailAsync(string email, string token, CancellationToken cancellationToken)
+    {
         var link = Url.Action(
             action: nameof(VerifyEmail),
             controller: "Auth",
             values: new { token },
-            protocol: Request.Scheme
-            );
+            protocol: Request.Scheme) ?? string.Empty;
 
-        var verification = new EmailVerification
+        var safeLink = HtmlEncoder.Default.Encode(link);
+        var body = $"<p>Welcome to Admin Panel.</p><p><a href=\"{safeLink}\">Verify your email address</a></p><p>This link expires in 24 hours.</p>";
+
+        try
         {
-            Token = token,
-            ExpiresAt = DateTime.Now.AddHours(24),
-            Email = user.Email
-        };
-
-        await _context.EmailV.AddAsync(verification);
-        await _context.SaveChangesAsync();
-
-        await _emailService.SendEmailAsync(user.Email, "Verify your account", $"<a href='{link}'>click to verify</a>");
-
-        TempData["SuccessMessage"] = "Account created, the link for veryficitation was send to your email, you'll need to verify before logging in";
-        return RedirectToAction(nameof(Login));
+            await _emailQueue.EnqueueAsync(new EmailMessage(email, "Verify your account", body), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not enqueue verification email for {Email}.", email);
+        }
     }
 
     [HttpPost]
+    [Authorize]
     public async Task<IActionResult> Logout()
     {
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        return RedirectToAction(nameof(UserController.Index));
+        return RedirectToAction(nameof(Login));
     }
 
-
+    [AllowAnonymous]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {
