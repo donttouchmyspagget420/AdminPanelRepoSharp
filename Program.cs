@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using AdminPanelRepoSharp.Data;
 using AdminPanelRepoSharp.Middleware;
@@ -18,8 +19,26 @@ builder.Services.AddControllersWithViews(options =>
     options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
 });
 
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=app.db";
+var sqliteBuilder = new SqliteConnectionStringBuilder(connectionString);
+if (!string.IsNullOrWhiteSpace(sqliteBuilder.DataSource) &&
+    sqliteBuilder.DataSource != ":memory:" &&
+    !Path.IsPathRooted(sqliteBuilder.DataSource))
+{
+    // Resolve relative SQLite paths against the content root so the database
+    // location does not depend on the host's current working directory.
+    var dbPath = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, sqliteBuilder.DataSource));
+    var dbDirectory = Path.GetDirectoryName(dbPath);
+    if (!string.IsNullOrEmpty(dbDirectory))
+    {
+        Directory.CreateDirectory(dbDirectory);
+    }
+
+    sqliteBuilder.DataSource = dbPath;
+}
+
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseSqlite(sqliteBuilder.ToString()));
 
 builder.Services.AddSingleton<PasswordHasher<User>>();
 
@@ -106,15 +125,19 @@ if (args.Contains("--migrate") || args.Contains("--seed"))
     return;
 }
 
-if (app.Environment.IsDevelopment())
+using (var scope = app.Services.CreateScope())
 {
-    using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
-    var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<User>>();
-    await UserSeeder.SeedAsync(db, passwordHasher: hasher);
+
+    if (app.Environment.IsDevelopment())
+    {
+        var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<User>>();
+        await UserSeeder.SeedAsync(db, passwordHasher: hasher);
+    }
 }
-else
+
+if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Auth/Error");
     app.UseHsts();
